@@ -19,6 +19,10 @@ const DE = {
 };
 const LABELS = ['trifft gar nicht zu', 'eher nicht', 'teils/teils', 'eher', 'trifft voll zu'];
 
+// Google-Sheets-Anbindung (siehe google-apps-script/Code.gs). Leer = nur lokal speichern.
+const SYNC_URL = '';
+const SYNC_TOKEN = '066d7bee7c174f7bf9d438d4c9fe4a51';
+
 // ---------- Zustand ----------
 let SCALES = [];
 let store = loadStore();
@@ -70,6 +74,50 @@ function persist() {
 
 function record(s, ev) {
   s.events.push({ t: now(), ...ev });
+}
+
+// Sync: Sitzung + noch nicht übertragene Eingaben an das Apps Script senden.
+// Serialisiert über eine Kette, damit keine Eingabe doppelt geschickt wird.
+let syncChain = Promise.resolve();
+
+function syncSession(s) {
+  if (!SYNC_URL) return Promise.resolve();
+  const from = s.synced || 0;
+  const upto = s.events.length;
+  const payload = {
+    token: SYNC_TOKEN,
+    session: {
+      id: s.id, mode: s.mode, createdAt: s.createdAt, finishedAt: s.finishedAt || '',
+      answered: answeredCount(s), total: s.order.length, carried: s.carried || 0,
+      answersJson: JSON.stringify(s.answers),
+    },
+    events: s.events.slice(from, upto).map((ev, k) => ({ sid: s.id, seq: from + k + 1, ...ev })),
+  };
+  return fetch(SYNC_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+  })
+    .then((r) => r.json())
+    .then((res) => {
+      if (!res.ok) throw new Error(res.error || 'unbekannter Fehler');
+      s.synced = upto;
+      persist();
+    });
+}
+
+function queueSync(sessions) {
+  if (!SYNC_URL) return;
+  for (const s of sessions) {
+    syncChain = syncChain
+      .then(() => syncSession(s))
+      .then(() => { if (ui.view === 'data') render(); })
+      .catch((err) => { ui.msg = 'Sync fehlgeschlagen: ' + err.message; render(); });
+  }
+}
+
+function unsyncedCount() {
+  return store.sessions.reduce((n, s) => n + (s.events.length - (s.synced || 0)), 0);
 }
 
 // ---------- Testlogik (entspricht via.py) ----------
@@ -174,6 +222,7 @@ function afterAction(s) {
   }
   persist();
   render();
+  queueSync([s]);
 }
 
 function testAction(kind, value) {
@@ -349,7 +398,11 @@ function viewData() {
       Für eine Sicherung oder Übertragung: Export und Import.
     </p>
     <p class="storage-info">${store.sessions.length} Sitzung(en) · ${events} protokollierte Eingaben · ca. ${(bytes / 1024).toFixed(1)} KB</p>
+    <p class="storage-info">${SYNC_URL
+      ? `Google Sheets: ${unsyncedCount() ? `${unsyncedCount()} Eingabe(n) noch nicht übertragen` : 'alles übertragen'}`
+      : 'Google Sheets: nicht konfiguriert (SYNC_URL in app.js leer)'}</p>
     <div class="tools">
+      <button data-act="sync-all" ${SYNC_URL ? '' : 'disabled'}>Jetzt synchronisieren</button>
       <button data-act="export" ${store.sessions.length ? '' : 'disabled'}>Export (JSON)</button>
       <label>Import: <input type="file" id="import" accept="application/json,.json"></label>
       <button class="danger" data-act="wipe" ${store.sessions.length ? '' : 'disabled'}>Alle Daten löschen</button>
@@ -433,6 +486,11 @@ function onClick(e) {
       return;
     }
     case 'data': ui.view = 'data'; return render();
+    case 'sync-all': {
+      queueSync(store.sessions);
+      ui.msg = 'Synchronisierung gestartet.';
+      return render();
+    }
     case 'export': {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
       download(`ipip-via-daten_${stamp}.json`, JSON.stringify({ exportedAt: now(), ...store }, null, 2), 'application/json');
