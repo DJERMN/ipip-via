@@ -20,7 +20,7 @@ const DE = {
 const LABELS = ['trifft gar nicht zu', 'eher nicht', 'teils/teils', 'eher', 'trifft voll zu'];
 
 // Google-Sheets-Anbindung (siehe google-apps-script/Code.gs). Leer = nur lokal speichern.
-const SYNC_URL = '';
+const SYNC_URL = 'https://script.google.com/macros/s/AKfycbyTLkIO5Zeu-A8O088EkyT2uJTBPmxhPqvG5JrydN8Fu7dDPiaezKaEWKYaSC4b0hc/exec';
 const SYNC_TOKEN = '066d7bee7c174f7bf9d438d4c9fe4a51';
 
 // ---------- Zustand ----------
